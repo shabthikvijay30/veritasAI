@@ -1,0 +1,322 @@
+"""PRO Researcher Agent — investigates evidence supporting a claim.
+
+Responsibilities:
+    - Generate supporting-angle search queries (or use caller-provided queries).
+    - Gather and process real web evidence through SearchService + EvidenceProcessor.
+    - Produce structured supporting ``DebateArgument`` items grounded strictly in
+      retrieved Evidence IDs.
+    - Explicitly report ``"No convincing supporting evidence was found."`` when
+      evidence is absent or inadequate.
+
+Inputs:
+    - ``claim`` (str)
+    - Optional ``queries``, ``evidence_items``, ``opponent_arguments``,
+      ``search_config``, ``evidence_start_index``.
+
+Outputs:
+    - ``AgentResponse[ResearchOutput]`` (AI analysis in ``data``, retrieved evidence
+      separated cleanly in ``retrieved_evidence`` and ``data.referenced_evidence``).
+
+Limitations:
+    - Reasons strictly over retrieved snippets; does not fetch full webpage text.
+    - Cannot guarantee truth on its own; outputs must be audited and judged downstream.
+
+Example:
+    >>> agent = ProResearcherAgent(gemini_client=gemini, search_service=search)
+    >>> result = await agent.run("Regular exercise lowers blood pressure.")
+"""
+
+from __future__ import annotations
+
+import time
+from collections.abc import Sequence
+
+from pydantic import BaseModel, Field
+
+from app.agents.base_agent import BaseAgent, confidence_to_level
+from app.agents.prompts import (
+    PRO_ANALYSIS_PROMPT,
+    PRO_INSUFFICIENT_MESSAGE,
+    PRO_QUERY_PROMPT,
+    PRO_SYSTEM_PROMPT,
+    format_arguments_block,
+    format_evidence_block,
+)
+from app.core.exceptions import AppException
+from app.core.logging import get_logger
+from app.schemas.agent import AgentResponse, ConfidenceLevel, ResearchOutput
+from app.schemas.debate import AgentRole, DebateArgument, EvidenceReference
+from app.schemas.evidence import EvidenceItem, EvidenceStance
+from app.schemas.search import SearchConfig
+
+logger = get_logger(__name__)
+
+
+class _SearchQueryPlan(BaseModel):
+    queries: list[str] = Field(default_factory=list, max_length=3)
+
+
+class _LLMResearchRef(BaseModel):
+    evidence_id: str
+    relevance_explanation: str
+
+
+class _LLMResearchArgument(BaseModel):
+    claim_text: str
+    reasoning: str
+    evidence_references: list[_LLMResearchRef] = Field(default_factory=list)
+    limitations: str | None = None
+    target_argument_id: str | None = None
+
+
+class _LLMResearchResult(BaseModel):
+    findings_summary: str
+    arguments: list[_LLMResearchArgument] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
+    confidence: float = Field(default=0.0, ge=0.0, le=1.0)
+    insufficient_evidence: bool = False
+
+
+class ProResearcherAgent(BaseAgent):
+    """Specialized agent that searches for and analyzes evidence supporting a claim."""
+
+    role = AgentRole.PRO_RESEARCHER
+
+    async def _plan_queries(self, claim: str) -> list[str]:
+        prompt = self.render_prompt(PRO_QUERY_PROMPT, claim=claim)
+        try:
+            response = await self.generate_structured(
+                prompt,
+                _SearchQueryPlan,
+                system_instruction=PRO_SYSTEM_PROMPT,
+                temperature=0.2,
+            )
+            planned = [q.strip() for q in (response.data.queries if response.data else []) if q.strip()]
+            if planned:
+                return planned[:2]
+        except Exception as exc:
+            logger.warning(
+                "pro_query_plan_fallback",
+                agent_role=self.role.value,
+                error=str(exc),
+            )
+        return [f"{claim} evidence study"]
+
+    def _insufficient_output(
+        self,
+        *,
+        queries_used: list[str],
+        referenced_evidence: list[EvidenceItem],
+        duplicate_count: int,
+        limitations: list[str],
+    ) -> ResearchOutput:
+        return ResearchOutput(
+            agent_role=self.role,
+            stance=EvidenceStance.SUPPORTING,
+            supporting_arguments=[],
+            opposing_arguments=[],
+            referenced_evidence=referenced_evidence,
+            evidence_ids=[item.evidence_id for item in referenced_evidence if not item.is_duplicate],
+            findings_summary=PRO_INSUFFICIENT_MESSAGE,
+            limitations=limitations or ["Insufficient credible supporting evidence retrieved."],
+            confidence=0.0 if not referenced_evidence else 0.15,
+            confidence_level=ConfidenceLevel.VERY_LOW,
+            insufficient_evidence=True,
+            queries_used=queries_used,
+            duplicate_count=duplicate_count,
+        )
+
+    async def run(
+        self,
+        claim: str,
+        *,
+        queries: Sequence[str] | None = None,
+        evidence_items: Sequence[EvidenceItem] | None = None,
+        opponent_arguments: Sequence[DebateArgument] | None = None,
+        search_config: SearchConfig | None = None,
+        evidence_start_index: int = 1,
+    ) -> AgentResponse[ResearchOutput]:
+        """Investigate supporting evidence for ``claim`` and return structured findings."""
+        start_time = time.perf_counter()
+        cleaned_claim = claim.strip()
+        if not cleaned_claim:
+            return AgentResponse[ResearchOutput](
+                agent_role=self.role,
+                success=False,
+                error="Claim must not be empty.",
+            )
+
+        warnings: list[str] = []
+        queries_used: list[str] = []
+        retrieved: list[EvidenceItem] = []
+        duplicate_count = 0
+
+        try:
+            if evidence_items is not None:
+                retrieved = list(evidence_items)
+                duplicate_count = sum(1 for item in retrieved if item.is_duplicate)
+                queries_used = list(queries) if queries else []
+            else:
+                queries_used = (
+                    [q.strip() for q in queries if q.strip()]
+                    if queries
+                    else await self._plan_queries(cleaned_claim)
+                )
+                batch = await self.gather_evidence(
+                    queries_used,
+                    stance=EvidenceStance.SUPPORTING,
+                    search_config=search_config,
+                    start_index=evidence_start_index,
+                )
+                retrieved = list(batch.items)
+                duplicate_count = batch.duplicate_count
+
+            unique_evidence = [item for item in retrieved if not item.is_duplicate]
+            if not unique_evidence:
+                duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+                return AgentResponse[ResearchOutput](
+                    agent_role=self.role,
+                    success=True,
+                    data=self._insufficient_output(
+                        queries_used=queries_used,
+                        referenced_evidence=retrieved,
+                        duplicate_count=duplicate_count,
+                        limitations=["Search returned no unique usable sources."],
+                    ),
+                    duration_ms=duration_ms,
+                    warnings=["No unique evidence items available for supporting analysis."],
+                    retrieved_evidence=retrieved,
+                )
+
+            evidence_map = self.build_evidence_map(retrieved)
+            opponent_block = (
+                format_arguments_block(opponent_arguments, label="OPPOSING ARGUMENTS TO ADDRESS")
+                if opponent_arguments
+                else "No opposing arguments provided (initial research round)."
+            )
+            prompt = self.render_prompt(
+                PRO_ANALYSIS_PROMPT,
+                claim=cleaned_claim,
+                evidence_block=format_evidence_block(unique_evidence),
+                opponent_block=opponent_block,
+                insufficient_message=PRO_INSUFFICIENT_MESSAGE,
+            )
+
+            llm_response = await self.generate_structured(
+                prompt,
+                _LLMResearchResult,
+                system_instruction=PRO_SYSTEM_PROMPT,
+            )
+            raw = llm_response.data
+            if raw is None:
+                raise RuntimeError("Gemini returned empty structured research output.")
+
+            validated_args: list[DebateArgument] = []
+            referenced_ids: list[str] = []
+            seen_ref_ids: set[str] = set()
+
+            for idx, arg in enumerate(raw.arguments, start=1):
+                candidate_refs = [
+                    EvidenceReference(
+                        evidence_id=ref.evidence_id,
+                        relevance_explanation=ref.relevance_explanation,
+                    )
+                    for ref in arg.evidence_references
+                ]
+                sanitized_refs, ref_warnings = self.sanitize_evidence_references(
+                    candidate_refs,
+                    evidence_map,
+                )
+                warnings.extend(ref_warnings)
+
+                if not sanitized_refs:
+                    warnings.append(
+                        f"Dropped PRO argument #{idx} because it had no valid grounded citations."
+                    )
+                    continue
+
+                for ref in sanitized_refs:
+                    if ref.evidence_id not in seen_ref_ids:
+                        seen_ref_ids.add(ref.evidence_id)
+                        referenced_ids.append(ref.evidence_id)
+
+                validated_args.append(
+                    DebateArgument(
+                        argument_id=f"PRO-{len(validated_args) + 1:02d}",
+                        agent_role=self.role,
+                        stance=EvidenceStance.SUPPORTING,
+                        claim_text=arg.claim_text.strip(),
+                        reasoning=arg.reasoning.strip(),
+                        evidence_references=sanitized_refs,
+                        limitations=arg.limitations,
+                        target_argument_id=arg.target_argument_id,
+                    )
+                )
+
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            if raw.insufficient_evidence or not validated_args:
+                return AgentResponse[ResearchOutput](
+                    agent_role=self.role,
+                    success=True,
+                    data=self._insufficient_output(
+                        queries_used=queries_used,
+                        referenced_evidence=retrieved,
+                        duplicate_count=duplicate_count,
+                        limitations=raw.limitations,
+                    ),
+                    model=llm_response.model,
+                    usage=llm_response.usage,
+                    duration_ms=duration_ms,
+                    warnings=warnings,
+                    retrieved_evidence=retrieved,
+                )
+
+            confidence = max(0.0, min(1.0, raw.confidence))
+            output = ResearchOutput(
+                agent_role=self.role,
+                stance=EvidenceStance.SUPPORTING,
+                supporting_arguments=validated_args,
+                opposing_arguments=[],
+                referenced_evidence=retrieved,
+                evidence_ids=referenced_ids,
+                findings_summary=raw.findings_summary.strip(),
+                limitations=raw.limitations,
+                confidence=confidence,
+                confidence_level=confidence_to_level(confidence),
+                insufficient_evidence=False,
+                queries_used=queries_used,
+                duplicate_count=duplicate_count,
+            )
+
+            return AgentResponse[ResearchOutput](
+                agent_role=self.role,
+                success=True,
+                data=output,
+                model=llm_response.model,
+                usage=llm_response.usage,
+                duration_ms=duration_ms,
+                warnings=warnings,
+                retrieved_evidence=retrieved,
+            )
+        except AppException as exc:
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            logger.error("pro_researcher_failed", code=exc.code, error=exc.message)
+            return AgentResponse[ResearchOutput](
+                agent_role=self.role,
+                success=False,
+                error=exc.message,
+                duration_ms=duration_ms,
+                warnings=warnings,
+                retrieved_evidence=retrieved,
+            )
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
+            logger.exception("pro_researcher_unexpected_error", error=str(exc))
+            return AgentResponse[ResearchOutput](
+                agent_role=self.role,
+                success=False,
+                error=f"PRO Researcher failed: {exc}",
+                duration_ms=duration_ms,
+                warnings=warnings,
+                retrieved_evidence=retrieved,
+            )
