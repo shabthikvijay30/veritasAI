@@ -4,6 +4,7 @@ import type { InvestigationDetailDTO } from '../../types/investigation'
 import { formatConfidencePercent, formatVerdictLabel, verdictToTone } from '../../utils/format'
 import Badge from '../common/Badge'
 import Card from '../common/Card'
+import CategoryBadge from '../common/CategoryBadge'
 import ProgressBar from '../common/ProgressBar'
 
 interface VerdictPanelProps {
@@ -30,11 +31,14 @@ export default function VerdictPanel({ investigation }: VerdictPanelProps) {
   }
 
   const handleExportMarkdown = () => {
+    const category =
+      investigation.category || investigation.report?.classification?.category
     const lines = [
       `# VeritasAI Investigation Report`,
       ``,
       `- **Investigation ID:** ${investigation.investigation_id}`,
       `- **Claim:** ${investigation.claim}`,
+      ...(category ? [`- **Category:** ${category}`] : []),
       `- **Verdict:** ${formatVerdictLabel(verdict)}`,
       `- **Confidence:** ${formatConfidencePercent(confidence)}`,
       ``,
@@ -98,6 +102,15 @@ export default function VerdictPanel({ investigation }: VerdictPanelProps) {
               <Badge tone={tone} className="px-3 py-1 text-xs">
                 {formatVerdictLabel(verdict)}
               </Badge>
+              {(investigation.category ||
+                investigation.report?.classification?.category) && (
+                <CategoryBadge
+                  category={
+                    investigation.category ||
+                    investigation.report?.classification?.category
+                  }
+                />
+              )}
               {judge?.override_applied && (
                 <Badge tone="amber">Guardrail Override</Badge>
               )}

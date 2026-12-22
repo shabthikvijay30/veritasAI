@@ -79,7 +79,7 @@ def _build_e2e_service(
     async def tavily_handler(request: httpx.Request) -> httpx.Response:
         body = json.loads(request.content.decode())
         query = body["query"]
-        if scenario == "INSUFFICIENT_EVIDENCE":
+        if scenario == "NO_EVIDENCE":
             return httpx.Response(200, json={"query": query, "results": [], "response_time": 0.1})
 
         if "fact check" in query.lower() or "debunk" in query.lower() or "oppos" in query.lower():
@@ -289,18 +289,19 @@ def _build_e2e_service(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("scenario", "claim_text"),
+    ("scenario", "claim_text", "expected_verdict"),
     [
-        ("SUPPORTED", "Regular aerobic exercise lowers resting blood pressure in adults."),
-        ("REFUTED", "5G wireless towers transmit biological viruses between humans."),
-        ("MIXED", "Moderate daily coffee intake prevents all cardiovascular diseases."),
-        ("INSUFFICIENT_EVIDENCE", "Secret underground glaciers on Phobos power Martian storms."),
+        ("SUPPORTED", "Regular aerobic exercise lowers resting blood pressure in adults.", "SUPPORTED"),
+        ("REFUTED", "5G wireless towers transmit biological viruses between humans.", "REFUTED"),
+        ("MIXED", "Moderate daily coffee intake prevents all cardiovascular diseases.", "MIXED"),
+        ("NO_EVIDENCE", "Secret underground glaciers on Phobos power Martian storms.", "MIXED"),
     ],
 )
-async def test_end_to_end_four_verdict_scenarios(
+async def test_end_to_end_verdict_scenarios(
     tmp_path: Path,
     scenario: str,
     claim_text: str,
+    expected_verdict: str,
 ) -> None:
     service, ws_manager, (TestingSession, engine, tavily_http, gemini_http) = _build_e2e_service(
         tmp_path,
@@ -331,9 +332,9 @@ async def test_end_to_end_four_verdict_scenarios(
             assert get_res.status_code == 200
             detail = get_res.json()
             assert detail["status"] == "COMPLETED"
-            assert detail["verdict"] == scenario
+            assert detail["verdict"] == expected_verdict
 
-            if scenario == "INSUFFICIENT_EVIDENCE":
+            if scenario == "NO_EVIDENCE":
                 assert detail["evidence"] == []
                 assert detail["report"]["judge_result"]["override_applied"] is True
             else:

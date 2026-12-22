@@ -65,10 +65,9 @@ def _sample_analyst_report() -> AnalystReport:
         (VerdictType.SUPPORTED, 0.88),
         (VerdictType.REFUTED, 0.84),
         (VerdictType.MIXED, 0.62),
-        (VerdictType.INSUFFICIENT_EVIDENCE, 0.25),
     ],
 )
-async def test_judge_supports_all_four_verdict_categories(
+async def test_judge_supports_all_three_verdict_categories(
     verdict_enum: VerdictType,
     confidence: float,
 ) -> None:
@@ -144,7 +143,7 @@ async def test_judge_overrides_when_all_citations_are_fabricated() -> None:
 
     assert response.success is True
     assert response.data is not None
-    assert response.data.verdict == VerdictType.INSUFFICIENT_EVIDENCE
+    assert response.data.verdict == VerdictType.MIXED
     assert response.data.override_applied is True
     assert response.data.confidence <= 0.2
     assert response.data.evidence_references == []
@@ -152,14 +151,14 @@ async def test_judge_overrides_when_all_citations_are_fabricated() -> None:
 
 
 @pytest.mark.asyncio
-async def test_judge_zero_evidence_short_circuits_to_insufficient() -> None:
+async def test_judge_zero_evidence_short_circuits_to_mixed() -> None:
     gemini = AsyncMock()
     judge = JudgeAgent(gemini_client=gemini)
     response = await judge.run("Claim with no evidence", [], [], [])
 
     assert response.success is True
     assert response.data is not None
-    assert response.data.verdict == VerdictType.INSUFFICIENT_EVIDENCE
+    assert response.data.verdict == VerdictType.MIXED
     assert response.data.override_applied is True
     assert response.data.confidence == 0.0
     gemini.generate_structured.assert_not_awaited()

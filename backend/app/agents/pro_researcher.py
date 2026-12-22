@@ -48,6 +48,7 @@ from app.schemas.agent import AgentResponse, ConfidenceLevel, ResearchOutput
 from app.schemas.debate import AgentRole, DebateArgument, EvidenceReference
 from app.schemas.evidence import EvidenceItem, EvidenceStance
 from app.schemas.search import SearchConfig
+from app.services.category_service import category_search_prefix
 
 logger = get_logger(__name__)
 
@@ -82,8 +83,17 @@ class ProResearcherAgent(BaseAgent):
 
     role = AgentRole.PRO_RESEARCHER
 
-    async def _plan_queries(self, claim: str) -> list[str]:
-        prompt = self.render_prompt(PRO_QUERY_PROMPT, claim=claim)
+    async def _plan_queries(
+        self,
+        claim: str,
+        *,
+        category: str | None = None,
+    ) -> list[str]:
+        context_claim = (
+            f"Category: {category}\nClaim: {claim}" if category else claim
+        )
+        prompt = self.render_prompt(PRO_QUERY_PROMPT, claim=context_claim)
+        prefix = category_search_prefix(category)
         try:
             response = await self.generate_structured(
                 prompt,
@@ -93,6 +103,8 @@ class ProResearcherAgent(BaseAgent):
             )
             planned = [q.strip() for q in (response.data.queries if response.data else []) if q.strip()]
             if planned:
+                if prefix and not planned[0].lower().startswith(prefix.lower()):
+                    planned[0] = f"{prefix} {planned[0]}"
                 return planned[:2]
         except Exception as exc:
             logger.warning(
@@ -100,7 +112,7 @@ class ProResearcherAgent(BaseAgent):
                 agent_role=self.role.value,
                 error=str(exc),
             )
-        return [f"{claim} evidence study"]
+        return [f"{prefix} evidence study {claim}".strip() if prefix else f"{claim} evidence study"]
 
     def _insufficient_output(
         self,
@@ -135,6 +147,7 @@ class ProResearcherAgent(BaseAgent):
         opponent_arguments: Sequence[DebateArgument] | None = None,
         search_config: SearchConfig | None = None,
         evidence_start_index: int = 1,
+        category: str | None = None,
     ) -> AgentResponse[ResearchOutput]:
         """Investigate supporting evidence for ``claim`` and return structured findings."""
         start_time = time.perf_counter()
@@ -160,7 +173,7 @@ class ProResearcherAgent(BaseAgent):
                 queries_used = (
                     [q.strip() for q in queries if q.strip()]
                     if queries
-                    else await self._plan_queries(cleaned_claim)
+                    else await self._plan_queries(cleaned_claim, category=category)
                 )
                 batch = await self.gather_evidence(
                     queries_used,
@@ -194,9 +207,14 @@ class ProResearcherAgent(BaseAgent):
                 if opponent_arguments
                 else "No opposing arguments provided (initial research round)."
             )
+            claim_with_context = (
+                f"{cleaned_claim}\n[Contextual Category (metadata only, do not bias): {category}]"
+                if category
+                else cleaned_claim
+            )
             prompt = self.render_prompt(
                 PRO_ANALYSIS_PROMPT,
-                claim=cleaned_claim,
+                claim=claim_with_context,
                 evidence_block=format_evidence_block(unique_evidence),
                 opponent_block=opponent_block,
                 insufficient_message=PRO_INSUFFICIENT_MESSAGE,

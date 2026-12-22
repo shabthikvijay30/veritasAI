@@ -6,6 +6,8 @@ Graph topology:
     normalize_claim
       ├── (on failure) ───────────────► complete_investigation → END
       ↓
+    classify_claim
+      ↓
     parallel_research (PRO || CON)
       ↓
     merge_evidence
@@ -24,6 +26,7 @@ from langgraph.graph import END, START, StateGraph
 
 from app.graph.nodes import WorkflowDependencies, WorkflowNodes
 from app.graph.router import (
+    NODE_CLASSIFY_CLAIM,
     NODE_COMPLETE,
     NODE_JUDGE,
     NODE_PARALLEL_RESEARCH,
@@ -42,6 +45,7 @@ def build_workflow(dependencies: WorkflowDependencies | None = None) -> Any:
     graph = StateGraph(InvestigationState)
 
     graph.add_node("normalize_claim", nodes.normalize_claim)
+    graph.add_node(NODE_CLASSIFY_CLAIM, nodes.classify_claim)
     graph.add_node(NODE_PARALLEL_RESEARCH, nodes.parallel_research)
     graph.add_node("merge_evidence", nodes.merge_evidence)
     graph.add_node("critical_analyst", nodes.critical_analyst)
@@ -54,10 +58,11 @@ def build_workflow(dependencies: WorkflowDependencies | None = None) -> Any:
         "normalize_claim",
         route_after_normalize,
         {
-            NODE_PARALLEL_RESEARCH: NODE_PARALLEL_RESEARCH,
+            NODE_CLASSIFY_CLAIM: NODE_CLASSIFY_CLAIM,
             NODE_COMPLETE: NODE_COMPLETE,
         },
     )
+    graph.add_edge(NODE_CLASSIFY_CLAIM, NODE_PARALLEL_RESEARCH)
     graph.add_edge(NODE_PARALLEL_RESEARCH, "merge_evidence")
     graph.add_edge("merge_evidence", "critical_analyst")
     graph.add_conditional_edges(

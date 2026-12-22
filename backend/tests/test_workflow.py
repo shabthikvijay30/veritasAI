@@ -172,10 +172,9 @@ def _make_judge_response(verdict: VerdictType, confidence: float = 0.85) -> Agen
         (VerdictType.SUPPORTED, 0.89),
         (VerdictType.REFUTED, 0.86),
         (VerdictType.MIXED, 0.60),
-        (VerdictType.INSUFFICIENT_EVIDENCE, 0.15),
     ],
 )
-async def test_workflow_all_four_verdict_categories(verdict: VerdictType, confidence: float) -> None:
+async def test_workflow_all_verdict_categories(verdict: VerdictType, confidence: float) -> None:
     pro_ev = _make_evidence("EVID-001", "https://nature.com/study-a", domain="nature.com", title="Study A")
     con_ev = _make_evidence("EVID-001", "https://cdc.gov/report-b", domain="cdc.gov", title="Report B", stance=EvidenceStance.OPPOSING)
 
@@ -366,7 +365,7 @@ async def test_workflow_executes_pro_and_con_in_parallel() -> None:
     analyst = AsyncMock()
     analyst.run.return_value = _make_analyst_response()
     judge = AsyncMock()
-    judge.run.return_value = _make_judge_response(VerdictType.INSUFFICIENT_EVIDENCE, 0.1)
+    judge.run.return_value = _make_judge_response(VerdictType.MIXED, 0.1)
 
     state = await run_investigation(
         "Parallelism test claim",
@@ -476,7 +475,7 @@ async def test_workflow_invalid_judge_output_triggers_safe_fallback() -> None:
 
     assert state.status == WorkflowStatus.COMPLETED
     assert state.judge_result is not None
-    assert state.judge_result.verdict == VerdictType.INSUFFICIENT_EVIDENCE
+    assert state.judge_result.verdict == VerdictType.MIXED
     assert state.judge_result.override_applied is True
     assert state.metadata.judge_override_applied is True
     assert judge.run.await_count == 2

@@ -6,6 +6,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.graph.state import NodeErrorRecord, WorkflowMetadata
 from app.schemas.agent import AnalystReport, JudgeVerdict, ResearchOutput
+from app.schemas.category import ClaimCategory
 
 
 class EvidenceRecordDTO(BaseModel):
@@ -50,6 +51,7 @@ class AgentLogDTO(BaseModel):
 class InvestigationReportPayload(BaseModel):
     """Structured serialized report persisted in ``investigations.report_json``."""
 
+    classification: ClaimCategory | None = None
     support_research: ResearchOutput | None = None
     opposition_research: ResearchOutput | None = None
     analyst_report: AnalystReport | None = None
@@ -64,6 +66,9 @@ class InvestigationSummaryDTO(BaseModel):
     investigation_id: str
     claim: str
     normalized_claim: str | None = None
+    category: str | None = None
+    category_confidence: float | None = None
+    category_reason: str | None = None
     status: str
     verdict: str | None = None
     confidence: float | None = None
@@ -80,6 +85,9 @@ class InvestigationDetailDTO(BaseModel):
     investigation_id: str
     claim: str
     normalized_claim: str | None = None
+    category: str | None = None
+    category_confidence: float | None = None
+    category_reason: str | None = None
     status: str
     verdict: str | None = None
     confidence: float | None = None

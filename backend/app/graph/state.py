@@ -12,6 +12,7 @@ from enum import Enum
 from pydantic import BaseModel, Field
 
 from app.schemas.agent import AnalystReport, JudgeVerdict, ResearchOutput
+from app.schemas.category import ClaimCategory
 from app.schemas.evidence import EvidenceItem
 
 
@@ -84,6 +85,10 @@ class InvestigationState(BaseModel):
     investigation_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
     claim: str
     normalized_claim: str = ""
+    category: str | None = None
+    category_confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    category_reason: str | None = None
+    classification: ClaimCategory | None = None
     status: WorkflowStatus = WorkflowStatus.PENDING
     progress: int = Field(default=0, ge=0, le=100)
     started_at: str | None = None

@@ -70,6 +70,7 @@ export interface UseInvestigationStreamResult {
   agents: AgentRuntimeState[]
   activityFeed: WebSocketEvent[]
   eventLog: WebSocketEvent[]
+  chronologicalEvents: WebSocketEvent[]
   isCompleted: boolean
   reconnect: () => void
 }
@@ -102,15 +103,30 @@ export function useInvestigationStream(
     useState<Record<MonitoredAgentKey, AgentRuntimeState>>(createInitialAgents)
   const [activityFeed, setActivityFeed] = useState<WebSocketEvent[]>([])
   const [eventLog, setEventLog] = useState<WebSocketEvent[]>([])
+  const [chronologicalEvents, setChronologicalEvents] = useState<WebSocketEvent[]>([])
   const [isCompleted, setIsCompleted] = useState<boolean>(
     initialStatus === 'COMPLETED' || initialStatus === 'FAILED',
   )
 
   const clientRef = useRef<InvestigationWebSocketClient | null>(null)
+  const seenEventKeysRef = useRef<Set<string>>(new Set())
   const onCompletedRef = useRef(onCompleted)
   onCompletedRef.current = onCompleted
 
   const handleEvent = useCallback((event: WebSocketEvent) => {
+    const transferId =
+      typeof event.payload.transfer_id === 'string'
+        ? event.payload.transfer_id
+        : ''
+    const dedupeKey = `${event.event_type}:${event.timestamp}:${event.agent}:${event.message}:${transferId}`
+    if (event.event_type !== 'heartbeat') {
+      if (seenEventKeysRef.current.has(dedupeKey)) {
+        return
+      }
+      seenEventKeysRef.current.add(dedupeKey)
+      setChronologicalEvents((prev) => [...prev, event].slice(-200))
+    }
+
     setEventLog((prev) => [event, ...prev].slice(0, 150))
 
     if (event.event_type === 'heartbeat') {
@@ -258,6 +274,7 @@ export function useInvestigationStream(
     ],
     activityFeed,
     eventLog,
+    chronologicalEvents,
     isCompleted,
     reconnect,
   }

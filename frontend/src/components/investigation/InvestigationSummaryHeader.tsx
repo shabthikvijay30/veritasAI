@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { InvestigationDetailDTO } from '../../types/investigation'
 import { formatDateTime, formatDurationMs } from '../../utils/format'
 import Card from '../common/Card'
+import CategoryBadge from '../common/CategoryBadge'
 import StatusChip from '../common/StatusChip'
 
 interface InvestigationSummaryHeaderProps {
@@ -33,6 +34,18 @@ export default function InvestigationSummaryHeader({
               {investigation.investigation_id}
             </span>
             <StatusChip status={investigation.status} />
+            {(investigation.category || investigation.report?.classification) && (
+              <CategoryBadge
+                category={
+                  investigation.category ||
+                  investigation.report?.classification?.category
+                }
+                confidence={
+                  investigation.category_confidence ??
+                  investigation.report?.classification?.confidence
+                }
+              />
+            )}
           </div>
 
           <h2 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
@@ -46,6 +59,17 @@ export default function InvestigationSummaryHeader({
                 <span className="italic">{investigation.normalized_claim}</span>
               </p>
             )}
+
+          {(investigation.category_reason ||
+            investigation.report?.classification?.reason) && (
+            <div className="rounded-xl border border-slate-200/80 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-600 dark:border-slate-800 dark:bg-obsidian-850/60 dark:text-slate-300">
+              <span className="font-mono text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Classification Context:{' '}
+              </span>
+              {investigation.category_reason ||
+                investigation.report?.classification?.reason}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-500 dark:text-slate-400">
             <span>Started: {formatDateTime(investigation.started_at)}</span>

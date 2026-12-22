@@ -28,6 +28,7 @@ class WebSocketEventType(str, Enum):
     JUDGE_STARTED = "judge_started"
     JUDGE_COMPLETED = "judge_completed"
     INVESTIGATION_COMPLETED = "investigation_completed"
+    NODE_TRANSFER = "node_transfer"
     WARNING = "warning"
     ERROR = "error"
     HEARTBEAT = "heartbeat"

@@ -1,40 +1,91 @@
+import { lazy, Suspense, useCallback, useMemo } from 'react'
 import {
   Activity,
   CheckCircle2,
-  HelpCircle,
   Scale,
   XCircle,
 } from 'lucide-react'
-import MetricCard from '../components/common/MetricCard'
-import LoadingSpinner from '../components/common/LoadingSpinner'
 import ErrorBanner from '../components/common/ErrorBanner'
-import InvestigationTrendChart from '../components/dashboard/InvestigationTrendChart'
+import LoadingSpinner from '../components/common/LoadingSpinner'
+import MetricCard from '../components/common/MetricCard'
+import HeroBanner from '../components/dashboard/HeroBanner'
+import LiveSystemStatusCards from '../components/dashboard/LiveSystemStatusCards'
 import QuickActions from '../components/dashboard/QuickActions'
 import RecentInvestigations from '../components/dashboard/RecentInvestigations'
-import VerdictDistributionChart from '../components/dashboard/VerdictDistributionChart'
 import { useHistory } from '../hooks/useHistory'
+import { useSystemStatus } from '../hooks/useSystemStatus'
+
+const InvestigationTrendChart = lazy(
+  () => import('../components/dashboard/InvestigationTrendChart'),
+)
+const VerdictDistributionChart = lazy(
+  () => import('../components/dashboard/VerdictDistributionChart'),
+)
+const ClaimCategoriesChart = lazy(
+  () => import('../components/dashboard/ClaimCategoriesChart'),
+)
+
+function ChartFallback() {
+  return (
+    <div className="flex h-80 items-center justify-center rounded-2xl border border-slate-200/80 bg-white/80 dark:border-slate-800/80 dark:bg-obsidian-900/75">
+      <LoadingSpinner label="Loading analytics visualization..." size="sm" />
+    </div>
+  )
+}
 
 export default function Dashboard() {
   const { items, total, loading, error, refresh } = useHistory({ limit: 100 })
+  const {
+    status: systemStatus,
+    loading: statusLoading,
+    lastChecked,
+    refreshStatus,
+  } = useSystemStatus()
 
-  const supportedCount = items.filter((i) => i.verdict === 'SUPPORTED').length
-  const refutedCount = items.filter((i) => i.verdict === 'REFUTED').length
-  const mixedCount = items.filter((i) => i.verdict === 'MIXED').length
-  const insufficientCount = items.filter(
-    (i) => i.verdict === 'INSUFFICIENT_EVIDENCE',
-  ).length
+  const metrics = useMemo(() => {
+    let supported = 0
+    let refuted = 0
+    let mixed = 0
+
+    for (const item of items) {
+      if (item.verdict === 'SUPPORTED') supported += 1
+      else if (item.verdict === 'REFUTED') refuted += 1
+      else if (item.verdict === 'MIXED') mixed += 1
+    }
+
+    return { supported, refuted, mixed }
+  }, [items])
+
+  const handleRefreshDashboard = useCallback(() => {
+    void Promise.all([refresh(), refreshStatus()])
+  }, [refresh, refreshStatus])
 
   if (loading && items.length === 0) {
-    return <LoadingSpinner label="Loading VeritasAI dashboard metrics..." size="lg" />
+    return (
+      <LoadingSpinner
+        label="Loading VeritasAI Intelligence Command Center..."
+        size="lg"
+      />
+    )
   }
 
   return (
-    <div className="space-y-6">
-      {error && <ErrorBanner message={error} onRetry={() => void refresh()} />}
+    <div className="space-y-7">
+      {error && (
+        <ErrorBanner message={error} onRetry={handleRefreshDashboard} />
+      )}
+
+      <HeroBanner status={systemStatus} statusLoading={statusLoading} />
+
+      <LiveSystemStatusCards
+        status={systemStatus}
+        lastChecked={lastChecked}
+        loading={statusLoading}
+      />
 
       <section
         aria-label="Investigation Overview Metrics"
-        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5"
+        className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
       >
         <MetricCard
           label="Total Investigations"
@@ -44,38 +95,45 @@ export default function Dashboard() {
         />
         <MetricCard
           label="Supported"
-          value={supportedCount}
+          value={metrics.supported}
           icon={CheckCircle2}
           accent="emerald"
         />
         <MetricCard
           label="Refuted"
-          value={refutedCount}
+          value={metrics.refuted}
           icon={XCircle}
           accent="rose"
         />
         <MetricCard
           label="Mixed"
-          value={mixedCount}
+          value={metrics.mixed}
           icon={Scale}
           accent="amber"
         />
-        <MetricCard
-          label="Insufficient Evidence"
-          value={insufficientCount}
-          icon={HelpCircle}
-          accent="violet"
-        />
       </section>
 
-      <QuickActions onRefresh={() => void refresh()} refreshing={loading} />
+      <QuickActions
+        onRefresh={handleRefreshDashboard}
+        refreshing={loading || statusLoading}
+      />
 
       <section
         aria-label="Investigation Analytics Charts"
-        className="grid gap-5 lg:grid-cols-2"
+        className="grid gap-6 lg:grid-cols-2"
       >
-        <InvestigationTrendChart items={items} />
-        <VerdictDistributionChart items={items} />
+        <Suspense fallback={<ChartFallback />}>
+          <InvestigationTrendChart items={items} />
+        </Suspense>
+        <Suspense fallback={<ChartFallback />}>
+          <VerdictDistributionChart items={items} />
+        </Suspense>
+      </section>
+
+      <section aria-label="Claim Categories Analytics">
+        <Suspense fallback={<ChartFallback />}>
+          <ClaimCategoriesChart items={items} />
+        </Suspense>
       </section>
 
       <RecentInvestigations items={items} />

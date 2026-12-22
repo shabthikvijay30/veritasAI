@@ -43,8 +43,6 @@ export function verdictToTone(verdict: string | null | undefined): VerdictTone {
       return 'rose'
     case 'MIXED':
       return 'amber'
-    case 'INSUFFICIENT_EVIDENCE':
-      return 'violet'
     default:
       return 'slate'
   }

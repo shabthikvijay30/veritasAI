@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from app.agents import (
     ConResearcherAgent,
@@ -35,6 +36,10 @@ from app.schemas.agent import (
 )
 from app.schemas.debate import DebateArgument
 from app.schemas.evidence import EvidenceItem, EvidenceStance
+from app.services.category_service import (
+    CategoryService,
+    get_category_service,
+)
 from app.services.credibility_service import CredibilityService
 from app.services.evidence_processor import EvidenceProcessor, _text_fingerprint
 from app.services.gemini_client import GeminiClient
@@ -66,6 +71,7 @@ class WorkflowDependencies:
     evidence_processor: EvidenceProcessor
     source_validator: SourceValidator
     credibility_service: CredibilityService
+    category_service: CategoryService | None = None
 
     @classmethod
     def create_default(cls, settings: Settings | None = None) -> WorkflowDependencies:
@@ -83,6 +89,7 @@ class WorkflowDependencies:
             settings=resolved_settings,
         )
         gemini_client = GeminiClient(settings=resolved_settings)
+        category_service = CategoryService(gemini_client=gemini_client)
         return cls(
             pro_researcher=ProResearcherAgent(
                 gemini_client=gemini_client,
@@ -116,7 +123,22 @@ class WorkflowDependencies:
             evidence_processor=evidence_processor,
             source_validator=source_validator,
             credibility_service=credibility_service,
+            category_service=category_service,
         )
+
+
+def _accepts_kwarg(fn: Callable[..., Any], kwarg_name: str) -> bool:
+    """Return True if ``fn`` accepts ``kwarg_name`` either explicitly or via ``**kwargs``."""
+    target = getattr(fn, "side_effect", None)
+    check_fn = target if callable(target) else fn
+    try:
+        sig = inspect.signature(check_fn)
+    except (TypeError, ValueError):
+        return False
+    for param in sig.parameters.values():
+        if param.kind == inspect.Parameter.VAR_KEYWORD or param.name == kwarg_name:
+            return True
+    return False
 
 
 def _normalize_claim_text(raw_claim: str) -> str:
@@ -456,6 +478,85 @@ class WorkflowNodes:
                 }
             )
 
+    async def classify_claim(self, state: InvestigationState) -> InvestigationState:
+        """Lightweight node: Classify the normalized claim into a canonical category."""
+        node = "classify_claim"
+        start = time.perf_counter()
+        logs = list(state.logs)
+        errors = list(state.errors)
+        claim = state.normalized_claim or state.claim
+
+        if state.classification is not None and state.category:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            logs.append(
+                _make_log(
+                    node,
+                    NodeStatus.COMPLETED,
+                    f"Using pre-computed claim category: {state.category}.",
+                    duration_ms=duration_ms,
+                )
+            )
+            return state.model_copy(update={"progress": 12, "logs": logs})
+
+        logs.append(_make_log(node, NodeStatus.STARTED, "Classifying submitted claim."))
+        logger.info("node_started", node=node, investigation_id=state.investigation_id)
+
+        try:
+            service = self.deps.category_service or get_category_service()
+            result = await service.classify(claim)
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            logs.append(
+                _make_log(
+                    node,
+                    NodeStatus.COMPLETED,
+                    f"Claim classified as {result.category.value} ({int(round(result.confidence * 100))}%).",
+                    duration_ms=duration_ms,
+                )
+            )
+            logger.info(
+                "node_completed",
+                node=node,
+                investigation_id=state.investigation_id,
+                category=result.category.value,
+                confidence=result.confidence,
+                duration_ms=duration_ms,
+            )
+            return state.model_copy(
+                update={
+                    "category": result.category.value,
+                    "category_confidence": result.confidence,
+                    "category_reason": result.reason,
+                    "classification": result,
+                    "progress": 12,
+                    "logs": logs,
+                    "errors": errors,
+                }
+            )
+        except Exception as exc:
+            duration_ms = round((time.perf_counter() - start) * 1000, 2)
+            errors.append(
+                _make_error(node, type(exc).__name__, str(exc), recoverable=True, attempt=1)
+            )
+            logs.append(
+                _make_log(
+                    node,
+                    NodeStatus.DEGRADED,
+                    f"Claim classification fell back to General: {exc}",
+                    duration_ms=duration_ms,
+                )
+            )
+            logger.warning("node_degraded", node=node, error=str(exc))
+            return state.model_copy(
+                update={
+                    "category": "General",
+                    "category_confidence": 0.4,
+                    "category_reason": "Defaulted to General after classification error.",
+                    "progress": 12,
+                    "logs": logs,
+                    "errors": errors,
+                }
+            )
+
     async def parallel_research(self, state: InvestigationState) -> InvestigationState:
         """Node 2: Execute PRO and CON researchers truly in parallel."""
         node = "parallel_research"
@@ -470,16 +571,27 @@ class WorkflowNodes:
         logger.info("node_started", node=node, investigation_id=state.investigation_id)
 
         claim = state.normalized_claim or state.claim
+        category_ctx = state.category
+
+        def _invoke_pro():
+            if _accepts_kwarg(self.deps.pro_researcher.run, "category"):
+                return self.deps.pro_researcher.run(claim, category=category_ctx)
+            return self.deps.pro_researcher.run(claim)
+
+        def _invoke_con():
+            if _accepts_kwarg(self.deps.con_researcher.run, "category"):
+                return self.deps.con_researcher.run(claim, category=category_ctx)
+            return self.deps.con_researcher.run(claim)
 
         pro_task = _run_agent_with_retry(
             node_name="pro_researcher",
-            invoke=lambda: self.deps.pro_researcher.run(claim),
+            invoke=_invoke_pro,
             max_retries=meta.node_retry_limit,
             base_delay=meta.retry_base_delay_seconds,
         )
         con_task = _run_agent_with_retry(
             node_name="con_researcher",
-            invoke=lambda: self.deps.con_researcher.run(claim),
+            invoke=_invoke_con,
             max_retries=meta.node_retry_limit,
             base_delay=meta.retry_base_delay_seconds,
         )
@@ -655,15 +767,27 @@ class WorkflowNodes:
             else []
         )
         claim = state.normalized_claim or state.claim
+        category_ctx = state.category
 
-        resp, node_errors, attempts, duration_ms = await _run_agent_with_retry(
-            node_name=node,
-            invoke=lambda: self.deps.critical_analyst.run(
+        def _invoke_analyst():
+            if _accepts_kwarg(self.deps.critical_analyst.run, "category"):
+                return self.deps.critical_analyst.run(
+                    claim,
+                    pro_args,
+                    con_args,
+                    state.all_evidence,
+                    category=category_ctx,
+                )
+            return self.deps.critical_analyst.run(
                 claim,
                 pro_args,
                 con_args,
                 state.all_evidence,
-            ),
+            )
+
+        resp, node_errors, attempts, duration_ms = await _run_agent_with_retry(
+            node_name=node,
+            invoke=_invoke_analyst,
             max_retries=meta.node_retry_limit,
             base_delay=meta.retry_base_delay_seconds,
         )
@@ -881,16 +1005,29 @@ class WorkflowNodes:
             else []
         )
         claim = state.normalized_claim or state.claim
+        category_ctx = state.category
 
-        resp, node_errors, attempts, duration_ms = await _run_agent_with_retry(
-            node_name=node,
-            invoke=lambda: self.deps.judge.run(
+        def _invoke_judge():
+            if _accepts_kwarg(self.deps.judge.run, "category"):
+                return self.deps.judge.run(
+                    claim,
+                    pro_args,
+                    con_args,
+                    state.all_evidence,
+                    state.analyst_report,
+                    category=category_ctx,
+                )
+            return self.deps.judge.run(
                 claim,
                 pro_args,
                 con_args,
                 state.all_evidence,
                 state.analyst_report,
-            ),
+            )
+
+        resp, node_errors, attempts, duration_ms = await _run_agent_with_retry(
+            node_name=node,
+            invoke=_invoke_judge,
             max_retries=meta.node_retry_limit,
             base_delay=meta.retry_base_delay_seconds,
         )
@@ -898,11 +1035,11 @@ class WorkflowNodes:
 
         if resp is None or resp.data is None:
             fallback_verdict = JudgeVerdict(
-                verdict=VerdictType.INSUFFICIENT_EVIDENCE,
+                verdict=VerdictType.MIXED,
                 summary="Verdict could not be generated reliably due to a Judge node failure.",
                 reasoning=(
                     "The Judge agent failed after retries. Rather than returning an unverified "
-                    "or fabricated conclusion, VeritasAI defaults to INSUFFICIENT_EVIDENCE."
+                    "or fabricated conclusion, VeritasAI defaults to MIXED with 0% confidence."
                 ),
                 confidence=0.0,
                 confidence_level=ConfidenceLevel.VERY_LOW,
@@ -914,7 +1051,7 @@ class WorkflowNodes:
                 _make_log(
                     node,
                     NodeStatus.FAILED,
-                    "Judge node failed after retries; emitted safe INSUFFICIENT_EVIDENCE fallback.",
+                    "Judge node failed after retries; emitted safe MIXED fallback.",
                     duration_ms=duration_ms,
                     attempt=attempts,
                 )

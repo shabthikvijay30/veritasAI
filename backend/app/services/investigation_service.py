@@ -23,6 +23,8 @@ from app.db import crud
 from app.db.models import Investigation
 from app.db.session import SessionLocal
 from app.graph import InvestigationState, WorkflowDependencies, run_investigation
+from app.schemas.category import ClaimCategory
+from app.services.category_service import CategoryService, get_category_service
 from app.services.progress_service import ProgressService
 
 _DEFAULT_RUN_INVESTIGATION = run_investigation
@@ -47,11 +49,27 @@ class InvestigationService:
         session_factory: Callable[[], Session] = SessionLocal,
         workflow_dependencies: WorkflowDependencies | None = None,
         progress_service: ProgressService | None = None,
+        category_service: CategoryService | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._workflow_dependencies = workflow_dependencies
         self._progress_service = progress_service or ProgressService()
+        self._category_service = category_service
         self._active_tasks: set[asyncio.Task[None]] = set()
+
+    def _resolve_category_service(self) -> CategoryService:
+        if self._category_service is not None:
+            return self._category_service
+        if (
+            self._workflow_dependencies is not None
+            and self._workflow_dependencies.category_service is not None
+        ):
+            return self._workflow_dependencies.category_service
+        return get_category_service()
+
+    async def classify_claim(self, claim: str) -> ClaimCategory:
+        """Classify a claim using CategoryService with Gemini + keyword fallback."""
+        return await self._resolve_category_service().classify(claim)
 
     @staticmethod
     def to_summary_dto(record: Investigation) -> InvestigationSummaryDTO:
@@ -67,6 +85,9 @@ class InvestigationService:
             verdict=record.verdict,
             confidence=record.confidence,
             summary=record.summary,
+            category=record.category,
+            category_confidence=record.category_confidence,
+            category_reason=record.category_reason,
             started_at=record.started_at,
             completed_at=record.completed_at,
             duration_ms=record.duration_ms,
@@ -102,6 +123,9 @@ class InvestigationService:
             verdict=record.verdict,
             confidence=record.confidence,
             summary=record.summary,
+            category=record.category,
+            category_confidence=record.category_confidence,
+            category_reason=record.category_reason,
             started_at=record.started_at,
             completed_at=record.completed_at,
             duration_ms=record.duration_ms,
@@ -117,6 +141,7 @@ class InvestigationService:
         claim: str,
         *,
         schedule_background: bool = True,
+        category_result: ClaimCategory | None = None,
     ) -> Investigation:
         """Create an investigation row immediately and schedule async LangGraph execution."""
         inv_id = str(uuid.uuid4())
@@ -129,6 +154,9 @@ class InvestigationService:
                 claim=claim,
                 status="PENDING",
                 started_at=started_at,
+                category=category_result.category.value if category_result else None,
+                category_confidence=category_result.confidence if category_result else None,
+                category_reason=category_result.reason if category_result else None,
             )
             crud.add_single_log(
                 db,
@@ -144,13 +172,21 @@ class InvestigationService:
             raise DatabaseException("Failed to create investigation record.") from exc
 
         if schedule_background:
-            task = asyncio.create_task(self.execute_investigation(inv_id, claim))
+            task = asyncio.create_task(
+                self.execute_investigation(inv_id, claim, category_result=category_result)
+            )
             self._active_tasks.add(task)
             task.add_done_callback(self._active_tasks.discard)
 
         return record
 
-    async def execute_investigation(self, investigation_id: str, claim: str) -> None:
+    async def execute_investigation(
+        self,
+        investigation_id: str,
+        claim: str,
+        *,
+        category_result: ClaimCategory | None = None,
+    ) -> None:
         """Execute the LangGraph workflow in the background and persist all results."""
         db = self._session_factory()
         try:
@@ -178,6 +214,7 @@ class InvestigationService:
                     claim,
                     investigation_id=investigation_id,
                     dependencies=self._workflow_dependencies,
+                    category_result=category_result,
                 )
 
             self._persist_completed_state(db, state)
@@ -226,6 +263,7 @@ class InvestigationService:
         """Persist evidence, logs, verdict summary, and full report JSON."""
         verdict_obj = state.judge_result
         report_payload = InvestigationReportPayload(
+            classification=state.classification,
             support_research=state.support_research,
             opposition_research=state.opposition_research,
             analyst_report=state.analyst_report,
@@ -253,6 +291,9 @@ class InvestigationService:
             verdict=verdict_obj.verdict.value if verdict_obj else None,
             confidence=verdict_obj.confidence if verdict_obj else None,
             summary=verdict_obj.summary if verdict_obj else None,
+            category=state.category,
+            category_confidence=state.category_confidence,
+            category_reason=state.category_reason,
             completed_at=state.finished_at or utc_now_iso(),
             duration_ms=state.metadata.duration_ms,
             error_message=error_message,
@@ -279,6 +320,7 @@ class InvestigationService:
         offset: int = 0,
         status: str | None = None,
         verdict: str | None = None,
+        category: str | None = None,
         query: str | None = None,
     ) -> tuple[list[InvestigationSummaryDTO], int]:
         """List previous investigations with pagination and optional filters."""
@@ -289,6 +331,7 @@ class InvestigationService:
                 offset=offset,
                 status=status,
                 verdict=verdict,
+                category=category,
                 query=query,
             )
         except SQLAlchemyError as exc:

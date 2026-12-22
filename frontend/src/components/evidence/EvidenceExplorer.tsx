@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type { EvidenceRecordDTO } from '../../types/investigation'
+import CategoryBadge from '../common/CategoryBadge'
 import EmptyState from '../common/EmptyState'
 import SearchBox from '../common/SearchBox'
 import SectionHeader from '../common/SectionHeader'
@@ -7,11 +8,15 @@ import EvidenceCard from './EvidenceCard'
 
 interface EvidenceExplorerProps {
   evidence: EvidenceRecordDTO[]
+  category?: string | null
 }
 
 const STANCE_FILTERS = ['ALL', 'SUPPORTING', 'OPPOSING', 'NEUTRAL'] as const
 
-export default function EvidenceExplorer({ evidence }: EvidenceExplorerProps) {
+export default function EvidenceExplorer({
+  evidence,
+  category,
+}: EvidenceExplorerProps) {
   const [stanceFilter, setStanceFilter] = useState<string>('ALL')
   const [query, setQuery] = useState<string>('')
   const [showDuplicates, setShowDuplicates] = useState<boolean>(false)
@@ -36,6 +41,9 @@ export default function EvidenceExplorer({ evidence }: EvidenceExplorerProps) {
       <SectionHeader
         title={`Evidence Explorer (${filtered.length})`}
         subtitle="Retrieved web sources with deterministic credibility scoring"
+        actions={
+          category ? <CategoryBadge category={category} /> : undefined
+        }
       />
 
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">

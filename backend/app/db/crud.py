@@ -23,11 +23,17 @@ def create_investigation(
     claim: str,
     status: str = "PENDING",
     started_at: str | None = None,
+    category: str | None = None,
+    category_confidence: float | None = None,
+    category_reason: str | None = None,
 ) -> Investigation:
     """Insert a new investigation record and return it."""
     record = Investigation(
         id=investigation_id,
         claim=claim,
+        category=category,
+        category_confidence=category_confidence,
+        category_reason=category_reason,
         status=status,
         started_at=started_at or utc_now_iso(),
     )
@@ -43,6 +49,9 @@ def update_investigation(
     investigation_id: str,
     *,
     normalized_claim: str | None = None,
+    category: str | None = None,
+    category_confidence: float | None = None,
+    category_reason: str | None = None,
     status: str | None = None,
     verdict: str | None = None,
     confidence: float | None = None,
@@ -59,6 +68,12 @@ def update_investigation(
 
     if normalized_claim is not None:
         record.normalized_claim = normalized_claim
+    if category is not None:
+        record.category = category
+    if category_confidence is not None:
+        record.category_confidence = category_confidence
+    if category_reason is not None:
+        record.category_reason = category_reason
     if status is not None:
         record.status = status
     if verdict is not None:
@@ -215,6 +230,7 @@ def list_investigations(
     offset: int = 0,
     status: str | None = None,
     verdict: str | None = None,
+    category: str | None = None,
     query: str | None = None,
 ) -> tuple[list[Investigation], int]:
     """List investigations ordered newest-first with optional filtering and total count."""
@@ -223,6 +239,8 @@ def list_investigations(
         conditions.append(Investigation.status == status.strip().upper())
     if verdict:
         conditions.append(Investigation.verdict == verdict.strip().upper())
+    if category and category.strip():
+        conditions.append(Investigation.category == category.strip())
     if query and query.strip():
         pattern = f"%{query.strip()}%"
         conditions.append(

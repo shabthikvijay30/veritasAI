@@ -14,9 +14,24 @@ export type WebSocketEventType =
   | 'judge_started'
   | 'judge_completed'
   | 'investigation_completed'
+  | 'node_transfer'
   | 'warning'
   | 'error'
   | 'heartbeat'
+
+export interface NodeTransferPayload {
+  transfer_id: string
+  from_node: string
+  to_node: string
+  data_type: string
+  item_count: number
+  evidence_ids: string[]
+  publishers: string[]
+  queries: string[]
+  verdict: string | null
+  confidence: number | null
+  override_applied: boolean
+}
 
 export interface WebSocketEvent {
   event_type: WebSocketEventType

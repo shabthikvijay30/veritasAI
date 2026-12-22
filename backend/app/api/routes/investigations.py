@@ -45,11 +45,25 @@ async def create_investigation(
     service: InvestigationService = Depends(get_investigation_service),
 ) -> CreateInvestigationResponse:
     """Create an investigation immediately and execute the LangGraph workflow asynchronously."""
-    record = service.start_investigation(db, payload.claim, schedule_background=True)
+    category_result = await service.classify_claim(payload.claim)
+    record = service.start_investigation(
+        db,
+        payload.claim,
+        schedule_background=True,
+        category_result=category_result,
+    )
     return CreateInvestigationResponse(
         investigation_id=record.id,
         status=record.status,
         claim=record.claim,
+        category=record.category or category_result.category.value,
+        category_confidence=(
+            record.category_confidence
+            if record.category_confidence is not None
+            else category_result.confidence
+        ),
+        category_reason=record.category_reason or category_result.reason,
+        classification=category_result,
         started_at=record.started_at,
     )
 

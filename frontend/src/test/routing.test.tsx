@@ -10,6 +10,7 @@ import Investigation from '../pages/Investigation'
 import NewInvestigation from '../pages/NewInvestigation'
 import NotFound from '../pages/NotFound'
 import * as api from '../services/investigationApi'
+import * as settingsApi from '../services/settingsApi'
 
 vi.mock('../services/investigationApi', () => ({
   getHistory: vi.fn(),
@@ -17,6 +18,11 @@ vi.mock('../services/investigationApi', () => ({
   createInvestigation: vi.fn(),
   deleteInvestigation: vi.fn(),
   getHealth: vi.fn(),
+}))
+
+vi.mock('../services/settingsApi', () => ({
+  getSystemStatus: vi.fn(),
+  runSystemDiagnostics: vi.fn(),
 }))
 
 function renderRoute(initialPath: string) {
@@ -46,6 +52,16 @@ describe('Application routing', () => {
       total: 0,
       limit: 100,
       offset: 0,
+    })
+    vi.mocked(settingsApi.getSystemStatus).mockResolvedValue({
+      gemini: true,
+      tavily: true,
+      database: true,
+      langgraph: true,
+      websocket: true,
+      version: '1.0.0',
+      environment: 'Development',
+      server_time: '2026-12-22T06:00:00Z',
     })
 
     renderRoute('/dashboard')

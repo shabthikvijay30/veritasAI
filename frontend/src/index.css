@@ -20,6 +20,38 @@
   }
 }
 
+@layer utilities {
+  .bg-intel-grid {
+    background-image:
+      radial-gradient(circle at 18% 15%, rgba(16, 185, 129, 0.08), transparent 38%),
+      radial-gradient(circle at 82% 10%, rgba(6, 182, 212, 0.08), transparent 40%),
+      linear-gradient(to right, rgba(148, 163, 184, 0.06) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(148, 163, 184, 0.06) 1px, transparent 1px);
+    background-size: 100% 100%, 100% 100%, 36px 36px, 36px 36px;
+  }
+
+  .hero-ambient-gradient {
+    background: linear-gradient(
+      125deg,
+      rgba(16, 185, 129, 0.14) 0%,
+      rgba(6, 182, 212, 0.1) 45%,
+      rgba(99, 102, 241, 0.14) 100%
+    );
+    background-size: 180% 180%;
+    animation: veritasGradientShift 14s ease infinite;
+  }
+}
+
+@keyframes veritasGradientShift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;

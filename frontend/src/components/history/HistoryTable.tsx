@@ -4,6 +4,7 @@ import type { InvestigationSummaryDTO } from '../../types/investigation'
 import { formatDateTime, formatDurationMs, formatVerdictLabel, verdictToTone } from '../../utils/format'
 import Badge from '../common/Badge'
 import Card from '../common/Card'
+import CategoryBadge from '../common/CategoryBadge'
 import EmptyState from '../common/EmptyState'
 import StatusChip from '../common/StatusChip'
 
@@ -45,6 +46,9 @@ export default function HistoryTable({
                 Claim
               </th>
               <th scope="col" className="px-4 py-3.5">
+                Category
+              </th>
+              <th scope="col" className="px-4 py-3.5">
                 Verdict
               </th>
               <th scope="col" className="px-4 py-3.5">
@@ -77,6 +81,12 @@ export default function HistoryTable({
                     <span className="mt-1 block font-mono text-[11px] text-slate-400">
                       {item.evidence_count} sources
                     </span>
+                  </td>
+
+                  <td className="whitespace-nowrap px-4 py-4">
+                    <CategoryBadge
+                      category={item.category || 'General'}
+                    />
                   </td>
 
                   <td className="whitespace-nowrap px-4 py-4">

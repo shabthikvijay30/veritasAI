@@ -12,6 +12,7 @@ from app.schemas.agent import (
     VerdictType,
 )
 from app.schemas.ai import LLMResponse, LLMUsage
+from app.schemas.category import ClaimCategory, ClaimCategoryName
 from app.schemas.common import ErrorDetail, ErrorResponse
 from app.schemas.debate import AgentRole, DebateArgument, EvidenceReference
 from app.schemas.evidence import (
@@ -32,6 +33,8 @@ __all__ = [
     "AgentRole",
     "AnalystIssue",
     "AnalystReport",
+    "ClaimCategory",
+    "ClaimCategoryName",
     "ConfidenceLevel",
     "CredibilityAssessment",
     "CredibilityLevel",

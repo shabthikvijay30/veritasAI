@@ -13,13 +13,15 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from typing import Any
 
 from app.core.logging import get_logger
-from app.graph.nodes import WorkflowDependencies
+from app.graph.nodes import WorkflowDependencies, _accepts_kwarg
 from app.graph.state import InvestigationState, WorkflowMetadata, WorkflowStatus
 from app.graph.workflow import build_workflow
 from app.schemas.agent import AgentResponse, AnalystReport, JudgeVerdict, ResearchOutput
+from app.schemas.category import ClaimCategory
 from app.utils.time import utc_now_iso
 from app.websocket.broadcaster import EventBroadcaster, get_event_broadcaster
 from app.websocket.events import WebSocketEventType
@@ -68,7 +70,10 @@ class _ObservedAgentProxy:
         )
 
         try:
-            response: AgentResponse[Any] = await self._delegate.run(*args, **kwargs)
+            call_kwargs = dict(kwargs)
+            if "category" in call_kwargs and not _accepts_kwarg(self._delegate.run, "category"):
+                call_kwargs.pop("category", None)
+            response: AgentResponse[Any] = await self._delegate.run(*args, **call_kwargs)
         except Exception as exc:
             await self._broadcaster.publish(
                 event_type=WebSocketEventType.ERROR,
@@ -137,6 +142,30 @@ class _ObservedAgentProxy:
                     "insufficient_evidence": response.data.insufficient_evidence,
                 },
             )
+            from_node = "pro_researcher" if self._role_name == "PRO_RESEARCHER" else "con_researcher"
+            publishers = list(dict.fromkeys(item.publisher for item in unique_items))
+            evidence_ids = [item.evidence_id for item in unique_items]
+            await self._broadcaster.publish(
+                event_type=WebSocketEventType.NODE_TRANSFER,
+                investigation_id=self._investigation_id,
+                agent=self._role_name,
+                status="COMPLETED",
+                message=f"{self._pretty_name()} dispatched {len(unique_items)} source(s) to Evidence Merging.",
+                progress=done_progress,
+                payload={
+                    "transfer_id": str(uuid.uuid4()),
+                    "from_node": from_node,
+                    "to_node": "merge_evidence",
+                    "data_type": "evidence_batch",
+                    "item_count": len(unique_items),
+                    "evidence_ids": evidence_ids,
+                    "publishers": publishers,
+                    "queries": response.data.queries_used,
+                    "verdict": None,
+                    "confidence": response.data.confidence,
+                    "override_applied": False,
+                },
+            )
             return response
 
         if self._is_analyst and isinstance(response.data, AnalystReport):
@@ -171,6 +200,49 @@ class _ObservedAgentProxy:
                     progress=fu_progress,
                     payload={"queries": report.followup_queries},
                 )
+                await self._broadcaster.publish(
+                    event_type=WebSocketEventType.NODE_TRANSFER,
+                    investigation_id=self._investigation_id,
+                    agent="CRITICAL_ANALYST",
+                    status="COMPLETED",
+                    message=f"Critical Analyst requested {len(report.followup_queries)} targeted follow-up query(ies).",
+                    progress=fu_progress,
+                    payload={
+                        "transfer_id": str(uuid.uuid4()),
+                        "from_node": "critical_analyst",
+                        "to_node": "targeted_research",
+                        "data_type": "followup_queries",
+                        "item_count": len(report.followup_queries),
+                        "evidence_ids": [],
+                        "publishers": [],
+                        "queries": report.followup_queries,
+                        "verdict": None,
+                        "confidence": None,
+                        "override_applied": False,
+                    },
+                )
+            else:
+                await self._broadcaster.publish(
+                    event_type=WebSocketEventType.NODE_TRANSFER,
+                    investigation_id=self._investigation_id,
+                    agent="CRITICAL_ANALYST",
+                    status="COMPLETED",
+                    message="Critical Analyst forwarded audited evidence to Judge.",
+                    progress=done_progress,
+                    payload={
+                        "transfer_id": str(uuid.uuid4()),
+                        "from_node": "critical_analyst",
+                        "to_node": "judge",
+                        "data_type": "analyst_audit",
+                        "item_count": len(report.source_audits),
+                        "evidence_ids": [a.evidence_id for a in report.source_audits],
+                        "publishers": [],
+                        "queries": [],
+                        "verdict": None,
+                        "confidence": None,
+                        "override_applied": False,
+                    },
+                )
             return response
 
         if self._is_judge and isinstance(response.data, JudgeVerdict):
@@ -185,6 +257,27 @@ class _ObservedAgentProxy:
                 progress=done_progress,
                 payload={
                     "duration_ms": duration_ms,
+                    "verdict": verdict.verdict.value,
+                    "confidence": verdict.confidence,
+                    "override_applied": verdict.override_applied,
+                },
+            )
+            await self._broadcaster.publish(
+                event_type=WebSocketEventType.NODE_TRANSFER,
+                investigation_id=self._investigation_id,
+                agent=self._role_name,
+                status="COMPLETED",
+                message=f"Judge delivered {verdict.verdict.value} verdict ({round(verdict.confidence * 100)}%).",
+                progress=done_progress,
+                payload={
+                    "transfer_id": str(uuid.uuid4()),
+                    "from_node": "judge",
+                    "to_node": "final_verdict",
+                    "data_type": "final_verdict",
+                    "item_count": len(verdict.evidence_references),
+                    "evidence_ids": [ref.evidence_id for ref in verdict.evidence_references],
+                    "publishers": [],
+                    "queries": [],
                     "verdict": verdict.verdict.value,
                     "confidence": verdict.confidence,
                     "override_applied": verdict.override_applied,
@@ -299,6 +392,7 @@ class ProgressService:
             evidence_processor=base_deps.evidence_processor,
             source_validator=base_deps.source_validator,
             credibility_service=base_deps.credibility_service,
+            category_service=base_deps.category_service,
         )
 
     async def execute_with_progress(
@@ -310,6 +404,7 @@ class ProgressService:
         max_follow_up_rounds: int = 1,
         node_max_retries: int = 1,
         retry_base_delay_seconds: float = 0.05,
+        category_result: ClaimCategory | None = None,
     ) -> InvestigationState:
         """Run the compiled LangGraph workflow via ``astream`` and broadcast live events."""
         base_deps = dependencies or WorkflowDependencies.create_default()
@@ -324,6 +419,10 @@ class ProgressService:
         initial_state = InvestigationState(
             investigation_id=investigation_id,
             claim=claim,
+            category=category_result.category.value if category_result else None,
+            category_confidence=category_result.confidence if category_result else None,
+            category_reason=category_result.reason if category_result else None,
+            classification=category_result,
             status=WorkflowStatus.RUNNING,
             progress=0,
             started_at=utc_now_iso(),
@@ -374,15 +473,64 @@ class ProgressService:
                             progress=100,
                         )
                     else:
+                        norm_progress = await tracker.advance_to(10)
                         await self._broadcaster.publish(
                             event_type=WebSocketEventType.CLAIM_NORMALIZED,
                             investigation_id=investigation_id,
                             agent="SYSTEM",
                             status="COMPLETED",
-                            message="Claim normalized. Launching parallel PRO and CON research.",
-                            progress=await tracker.advance_to(10),
+                            message="Claim normalized. Classifying claim category.",
+                            progress=norm_progress,
                             payload={"normalized_claim": latest_state.normalized_claim},
                         )
+                        for target_node, target_label in (
+                            ("pro_researcher", "PRO Researcher"),
+                            ("con_researcher", "CON Researcher"),
+                        ):
+                            await self._broadcaster.publish(
+                                event_type=WebSocketEventType.NODE_TRANSFER,
+                                investigation_id=investigation_id,
+                                agent="SYSTEM",
+                                status="COMPLETED",
+                                message=f"Dispatched normalized claim to {target_label}.",
+                                progress=norm_progress,
+                                payload={
+                                    "transfer_id": str(uuid.uuid4()),
+                                    "from_node": "normalize_claim",
+                                    "to_node": target_node,
+                                    "data_type": "normalized_claim",
+                                    "item_count": 1,
+                                    "evidence_ids": [],
+                                    "publishers": [],
+                                    "queries": [],
+                                    "verdict": None,
+                                    "confidence": None,
+                                    "override_applied": False,
+                                },
+                            )
+
+                elif node_name == "classify_claim":
+                    conf_pct = (
+                        int(round(latest_state.category_confidence * 100))
+                        if latest_state.category_confidence is not None
+                        else None
+                    )
+                    await self._broadcaster.publish(
+                        event_type=WebSocketEventType.AGENT_PROGRESS,
+                        investigation_id=investigation_id,
+                        agent="CLASSIFIER",
+                        status="COMPLETED",
+                        message=(
+                            f"Claim categorized as {latest_state.category}"
+                            + (f" ({conf_pct}%)." if conf_pct is not None else ".")
+                        ),
+                        progress=await tracker.advance_to(12),
+                        payload={
+                            "category": latest_state.category,
+                            "category_confidence": latest_state.category_confidence,
+                            "category_reason": latest_state.category_reason,
+                        },
+                    )
 
                 elif node_name == "merge_evidence":
                     meta = latest_state.metadata
@@ -395,6 +543,7 @@ class ProgressService:
                         progress=await tracker.advance_to(50),
                         payload={"total_raw": meta.total_sources_raw},
                     )
+                    merge_progress = await tracker.advance_to(55)
                     await self._broadcaster.publish(
                         event_type=WebSocketEventType.EVIDENCE_DEDUPLICATED,
                         investigation_id=investigation_id,
@@ -404,15 +553,40 @@ class ProgressService:
                             f"Deduplicated evidence into {meta.total_sources_unique} unique "
                             f"sources ({meta.duplicate_count} duplicates filtered)."
                         ),
-                        progress=await tracker.advance_to(55),
+                        progress=merge_progress,
                         payload={
                             "total_unique": meta.total_sources_unique,
                             "duplicate_count": meta.duplicate_count,
                         },
                     )
+                    unique_evidence = [
+                        item for item in latest_state.all_evidence if not item.is_duplicate
+                    ]
+                    await self._broadcaster.publish(
+                        event_type=WebSocketEventType.NODE_TRANSFER,
+                        investigation_id=investigation_id,
+                        agent="SYSTEM",
+                        status="COMPLETED",
+                        message=f"Merged {meta.total_sources_unique} unique source(s) for Critical Analyst.",
+                        progress=merge_progress,
+                        payload={
+                            "transfer_id": str(uuid.uuid4()),
+                            "from_node": "merge_evidence",
+                            "to_node": "critical_analyst",
+                            "data_type": "merged_evidence",
+                            "item_count": meta.total_sources_unique,
+                            "evidence_ids": [item.evidence_id for item in unique_evidence],
+                            "publishers": list(dict.fromkeys(item.publisher for item in unique_evidence)),
+                            "queries": [],
+                            "verdict": None,
+                            "confidence": None,
+                            "override_applied": False,
+                        },
+                    )
 
                 elif node_name == "targeted_research":
                     meta = latest_state.metadata
+                    fu_done_progress = await tracker.advance_to(80)
                     await self._broadcaster.publish(
                         event_type=WebSocketEventType.FOLLOW_UP_COMPLETED,
                         investigation_id=investigation_id,
@@ -422,10 +596,31 @@ class ProgressService:
                             f"Targeted follow-up completed; registry now contains "
                             f"{meta.total_sources_unique} unique sources."
                         ),
-                        progress=await tracker.advance_to(80),
+                        progress=fu_done_progress,
                         payload={
                             "total_unique": meta.total_sources_unique,
                             "queries": meta.targeted_queries_run,
+                        },
+                    )
+                    await self._broadcaster.publish(
+                        event_type=WebSocketEventType.NODE_TRANSFER,
+                        investigation_id=investigation_id,
+                        agent="TARGETED_SEARCH",
+                        status="COMPLETED",
+                        message="Targeted follow-up evidence returned to Critical Analyst.",
+                        progress=fu_done_progress,
+                        payload={
+                            "transfer_id": str(uuid.uuid4()),
+                            "from_node": "targeted_research",
+                            "to_node": "critical_analyst",
+                            "data_type": "followup_evidence",
+                            "item_count": meta.total_sources_unique,
+                            "evidence_ids": [],
+                            "publishers": [],
+                            "queries": meta.targeted_queries_run,
+                            "verdict": None,
+                            "confidence": None,
+                            "override_applied": False,
                         },
                     )
 

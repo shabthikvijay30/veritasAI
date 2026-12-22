@@ -221,6 +221,7 @@ class CriticalAnalystAgent(BaseAgent):
         evidence_items: Sequence[EvidenceItem],
         *,
         reference_time: datetime | None = None,
+        category: str | None = None,
     ) -> AgentResponse[AnalystReport]:
         """Audit both sides' arguments and the underlying retrieved evidence registry."""
         start_time = time.perf_counter()
@@ -287,9 +288,14 @@ class CriticalAnalystAgent(BaseAgent):
                 indent=2,
             )
 
+            claim_with_context = (
+                f"{cleaned_claim}\n[Contextual Category (metadata only): {category}]"
+                if category
+                else cleaned_claim
+            )
             prompt = self.render_prompt(
                 ANALYST_AUDIT_PROMPT,
-                claim=cleaned_claim,
+                claim=claim_with_context,
                 pro_block=format_arguments_block(supporting_arguments, label="PRO RESEARCHER ARGUMENTS"),
                 con_block=format_arguments_block(opposing_arguments, label="CON RESEARCHER ARGUMENTS"),
                 evidence_block=format_evidence_block(retrieved),

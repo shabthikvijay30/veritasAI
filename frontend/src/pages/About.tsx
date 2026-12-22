@@ -20,7 +20,7 @@ const AGENTS = [
   },
   {
     name: 'Judge Agent',
-    desc: 'Weighs both sides and the analyst audit to deliver SUPPORTED, REFUTED, MIXED, or INSUFFICIENT_EVIDENCE.',
+    desc: 'Weighs both sides and the analyst audit to deliver SUPPORTED, REFUTED, or MIXED.',
     icon: Gavel,
   },
 ]

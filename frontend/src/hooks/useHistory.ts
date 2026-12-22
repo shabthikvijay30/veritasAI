@@ -24,13 +24,13 @@ export function useHistory(params: HistoryQueryParams = {}): UseHistoryResult {
   const [error, setError] = useState<string | null>(null)
   const [deletingId, setDeletingId] = useState<string | null>(null)
 
-  const { limit = 50, offset = 0, status, verdict, q } = params
+  const { limit = 50, offset = 0, status, verdict, category, q } = params
 
   const refresh = useCallback(async () => {
     setLoading(true)
     setError(null)
     try {
-      const data = await getHistory({ limit, offset, status, verdict, q })
+      const data = await getHistory({ limit, offset, status, verdict, category, q })
       setItems(data.items)
       setTotal(data.total)
     } catch (err) {
@@ -38,7 +38,7 @@ export function useHistory(params: HistoryQueryParams = {}): UseHistoryResult {
     } finally {
       setLoading(false)
     }
-  }, [limit, offset, status, verdict, q])
+  }, [limit, offset, status, verdict, category, q])
 
   useEffect(() => {
     void refresh()

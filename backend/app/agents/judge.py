@@ -1,13 +1,12 @@
 """Judge Agent — weighs evidence, debate arguments, and analyst audit into a verdict.
 
 Responsibilities:
-    - Produce exactly one verdict from: ``SUPPORTED``, ``REFUTED``, ``MIXED``,
-      ``INSUFFICIENT_EVIDENCE``.
+    - Produce exactly one verdict from: ``SUPPORTED``, ``REFUTED``, or ``MIXED``.
     - Generate a concise summary, transparent reasoning, calibrated confidence,
       decisive factors, limitations, and verified Evidence ID references.
     - Enforce deterministic post-validation guardrails: strip fabricated citations,
-      resolve canonical URLs from the registry, and override non-insufficient
-      verdicts to ``INSUFFICIENT_EVIDENCE`` when zero valid evidence survives.
+      resolve canonical URLs from the registry, and override unsupported
+      SUPPORTED/REFUTED verdicts to ``MIXED`` when zero valid evidence survives.
 
 Inputs:
     - ``claim``, ``supporting_arguments``, ``opposing_arguments``,
@@ -84,6 +83,8 @@ class JudgeAgent(BaseAgent):
         opposing_arguments: Sequence[DebateArgument],
         evidence_items: Sequence[EvidenceItem],
         analyst_report: AnalystReport | None = None,
+        *,
+        category: str | None = None,
     ) -> AgentResponse[JudgeVerdict]:
         """Synthesize all investigation artifacts into a single grounded JudgeVerdict."""
         start_time = time.perf_counter()
@@ -101,16 +102,16 @@ class JudgeAgent(BaseAgent):
         allowed_ids = set(evidence_map.keys())
         warnings: list[str] = []
 
-        # Guardrail: never ask the LLM to force a verdict when zero evidence exists.
+        # Guardrail: never ask the LLM to force SUPPORTED/REFUTED when zero evidence exists.
         if not unique_evidence:
             duration_ms = round((time.perf_counter() - start_time) * 1000, 2)
             verdict = JudgeVerdict(
-                verdict=VerdictType.INSUFFICIENT_EVIDENCE,
-                summary="Insufficient retrieved evidence exists to verify or refute this claim.",
+                verdict=VerdictType.MIXED,
+                summary="Retrieved evidence is inconclusive; unable to definitively support or refute this claim.",
                 reasoning=(
                     "No unique external evidence items were retrieved for either side of the "
-                    "claim. Under VeritasAI integrity rules, a verdict cannot be forced without "
-                    "verifiable supporting or contradictory sources."
+                    "claim. Under VeritasAI integrity rules, a definitive verdict cannot be forced "
+                    "without verifiable supporting or contradictory sources."
                 ),
                 confidence=0.0,
                 confidence_level=ConfidenceLevel.VERY_LOW,
@@ -127,7 +128,7 @@ class JudgeAgent(BaseAgent):
                 success=True,
                 data=verdict,
                 duration_ms=duration_ms,
-                warnings=["Verdict set deterministically to INSUFFICIENT_EVIDENCE (no evidence)."],
+                warnings=["Verdict set deterministically to MIXED (no evidence)."],
                 retrieved_evidence=retrieved,
             )
 
@@ -137,9 +138,14 @@ class JudgeAgent(BaseAgent):
                 if analyst_report is not None
                 else "[No Critical Analyst report provided.]"
             )
+            claim_with_context = (
+                f"{cleaned_claim}\n[Contextual Category (metadata only): {category}]"
+                if category
+                else cleaned_claim
+            )
             prompt = self.render_prompt(
                 JUDGE_VERDICT_PROMPT,
-                claim=cleaned_claim,
+                claim=claim_with_context,
                 pro_block=format_arguments_block(supporting_arguments, label="PRO RESEARCHER ARGUMENTS"),
                 con_block=format_arguments_block(opposing_arguments, label="CON RESEARCHER ARGUMENTS"),
                 analyst_block=analyst_block,
@@ -183,14 +189,14 @@ class JudgeAgent(BaseAgent):
             override_applied = False
             override_reason: str | None = None
 
-            # Guardrail: disallow SUPPORTED/REFUTED/MIXED if zero valid citations survived.
-            if final_verdict != VerdictType.INSUFFICIENT_EVIDENCE and not sanitized_refs:
+            # Guardrail: disallow SUPPORTED/REFUTED if zero valid citations survived.
+            if final_verdict != VerdictType.MIXED and not sanitized_refs:
                 override_applied = True
                 override_reason = (
-                    f"Overrode '{final_verdict.value}' to 'INSUFFICIENT_EVIDENCE' because "
+                    f"Overrode '{final_verdict.value}' to 'MIXED' because "
                     "no valid grounded Evidence IDs remained after citation validation."
                 )
-                final_verdict = VerdictType.INSUFFICIENT_EVIDENCE
+                final_verdict = VerdictType.MIXED
                 final_confidence = min(final_confidence, 0.2)
                 limitations.append(override_reason)
                 warnings.append(override_reason)

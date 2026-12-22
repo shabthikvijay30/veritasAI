@@ -13,6 +13,7 @@ export interface HistoryQueryParams {
   offset?: number
   status?: string
   verdict?: string
+  category?: string
   q?: string
 }
 
@@ -27,6 +28,7 @@ export async function getHistory(
   if (params.offset !== undefined) cleanParams.offset = params.offset
   if (params.status) cleanParams.status = params.status
   if (params.verdict) cleanParams.verdict = params.verdict
+  if (params.category) cleanParams.category = params.category
   if (params.q && params.q.trim()) cleanParams.q = params.q.trim()
 
   const response = await apiClient.get<InvestigationHistoryResponse>(

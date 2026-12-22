@@ -20,7 +20,6 @@ class VerdictType(str, Enum):
     SUPPORTED = "SUPPORTED"
     REFUTED = "REFUTED"
     MIXED = "MIXED"
-    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
 
 
 class ConfidenceLevel(str, Enum):

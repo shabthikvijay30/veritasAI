@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.schemas.category import ClaimCategory
 from app.schemas.investigation import InvestigationSummaryDTO
 
 
@@ -33,6 +34,10 @@ class CreateInvestigationResponse(BaseModel):
     status: str
     claim: str
     started_at: str
+    category: str | None = None
+    category_confidence: float | None = None
+    category_reason: str | None = None
+    classification: ClaimCategory | None = None
 
 
 class InvestigationHistoryResponse(BaseModel):

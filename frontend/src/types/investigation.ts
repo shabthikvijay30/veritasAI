@@ -1,8 +1,57 @@
-export type VerdictType =
-  | 'SUPPORTED'
-  | 'REFUTED'
-  | 'MIXED'
-  | 'INSUFFICIENT_EVIDENCE'
+export type ClaimCategoryName =
+  | 'Medical & Health'
+  | 'Food & Nutrition'
+  | 'Science'
+  | 'Space & Astronomy'
+  | 'Technology & AI'
+  | 'Cybersecurity & Privacy'
+  | 'Politics'
+  | 'Geopolitics & Defense'
+  | 'Economics & Finance'
+  | 'Business'
+  | 'Consumer & Product Claims'
+  | 'Environment & Climate'
+  | 'Energy & Transportation'
+  | 'Education'
+  | 'Crime & Law'
+  | 'Sports'
+  | 'Entertainment'
+  | 'History'
+  | 'Social Media / Viral Rumor'
+  | 'General'
+  | 'Unknown'
+
+export const CLAIM_CATEGORIES: ClaimCategoryName[] = [
+  'Medical & Health',
+  'Food & Nutrition',
+  'Science',
+  'Space & Astronomy',
+  'Technology & AI',
+  'Cybersecurity & Privacy',
+  'Politics',
+  'Geopolitics & Defense',
+  'Economics & Finance',
+  'Business',
+  'Consumer & Product Claims',
+  'Environment & Climate',
+  'Energy & Transportation',
+  'Education',
+  'Crime & Law',
+  'Sports',
+  'Entertainment',
+  'History',
+  'Social Media / Viral Rumor',
+  'General',
+  'Unknown',
+]
+
+export interface ClaimCategory {
+  category: ClaimCategoryName | string
+  confidence: number
+  reason: string
+}
+
+export type VerdictType = 'SUPPORTED' | 'REFUTED' | 'MIXED'
 
 export type WorkflowStatus = 'PENDING' | 'RUNNING' | 'COMPLETED' | 'FAILED'
 
@@ -150,6 +199,7 @@ export interface AgentLogDTO {
 }
 
 export interface InvestigationReportPayload {
+  classification?: ClaimCategory | null
   support_research: ResearchOutput | null
   opposition_research: ResearchOutput | null
   analyst_report: AnalystReport | null
@@ -166,6 +216,9 @@ export interface InvestigationSummaryDTO {
   verdict: VerdictType | null
   confidence: number | null
   summary: string | null
+  category?: string | null
+  category_confidence?: number | null
+  category_reason?: string | null
   started_at: string
   completed_at: string | null
   duration_ms: number | null
@@ -180,6 +233,9 @@ export interface InvestigationDetailDTO {
   verdict: VerdictType | null
   confidence: number | null
   summary: string | null
+  category?: string | null
+  category_confidence?: number | null
+  category_reason?: string | null
   started_at: string
   completed_at: string | null
   duration_ms: number | null
@@ -197,6 +253,10 @@ export interface CreateInvestigationResponse {
   investigation_id: string
   status: string
   claim: string
+  category?: string | null
+  category_confidence?: number | null
+  category_reason?: string | null
+  classification?: ClaimCategory | null
   started_at: string
 }
 

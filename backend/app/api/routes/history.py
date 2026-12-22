@@ -25,6 +25,7 @@ async def list_investigation_history(
     offset: int = Query(default=0, ge=0, description="Pagination offset."),
     status: str | None = Query(default=None, description="Filter by workflow status."),
     verdict: str | None = Query(default=None, description="Filter by final verdict."),
+    category: str | None = Query(default=None, description="Filter by detected claim category."),
     q: str | None = Query(default=None, description="Case-insensitive claim search term."),
     db: Session = Depends(get_db),
     service: InvestigationService = Depends(get_investigation_service),
@@ -36,6 +37,7 @@ async def list_investigation_history(
         offset=offset,
         status=status,
         verdict=verdict,
+        category=category,
         query=q,
     )
     return InvestigationHistoryResponse(

@@ -8,6 +8,7 @@ import Dashboard from '../pages/Dashboard'
 import History from '../pages/History'
 import Investigation from '../pages/Investigation'
 import * as api from '../services/investigationApi'
+import * as settingsApi from '../services/settingsApi'
 import type {
   InvestigationDetailDTO,
   InvestigationSummaryDTO,
@@ -19,6 +20,11 @@ vi.mock('../services/investigationApi', () => ({
   createInvestigation: vi.fn(),
   deleteInvestigation: vi.fn(),
   getHealth: vi.fn(),
+}))
+
+vi.mock('../services/settingsApi', () => ({
+  getSystemStatus: vi.fn(),
+  runSystemDiagnostics: vi.fn(),
 }))
 
 const SAMPLE_ITEMS: InvestigationSummaryDTO[] = [
@@ -222,18 +228,68 @@ describe('Dashboard, Investigation, and History rendering', () => {
     vi.clearAllMocks()
   })
 
-  it('renders Dashboard metric cards and charts', async () => {
+  it('renders Command Center hero, live status cards, quick actions, charts, and recent activity', async () => {
+    const user = userEvent.setup()
     vi.mocked(api.getHistory).mockResolvedValue({
       items: SAMPLE_ITEMS,
       total: 2,
       limit: 100,
       offset: 0,
     })
+    vi.mocked(settingsApi.getSystemStatus).mockResolvedValue({
+      gemini: true,
+      tavily: true,
+      database: true,
+      langgraph: true,
+      websocket: true,
+      version: '1.0.0',
+      environment: 'Development',
+      server_time: '2026-12-22T06:00:00Z',
+    })
 
     openRoute('/dashboard')
+    expect(
+      await screen.findByText('All Systems Operational'),
+    ).toBeInTheDocument()
+    expect(screen.getByText('4/4')).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Reasoning & Verdict Engine' }),
+    ).toBeInTheDocument()
+    expect(
+      screen.getByRole('heading', { level: 3, name: 'Live Web Evidence Index' }),
+    ).toBeInTheDocument()
+    expect(screen.getByText('Start New Investigation')).toBeInTheDocument()
+    expect(screen.getByText('Recent Intelligence Activity')).toBeInTheDocument()
     expect(await screen.findByText('Verdict Distribution')).toBeInTheDocument()
     expect(screen.getByText('Investigations Over Time')).toBeInTheDocument()
-    expect(screen.getByText('2')).toBeInTheDocument()
+    expect(screen.getByText('2 total')).toBeInTheDocument()
+    expect(screen.getAllByText('50%').length).toBeGreaterThanOrEqual(2)
+
+    await user.click(screen.getByRole('button', { name: 'Hourly' }))
+    expect(
+      screen.getByText('Hourly volume & cumulative trend'),
+    ).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: '7 Days' }))
+    expect(
+      screen.getByText('7-day volume & cumulative trend'),
+    ).toBeInTheDocument()
+  })
+
+  it('gracefully shows Unknown status and empty state when history & status API fail', async () => {
+    vi.mocked(api.getHistory).mockResolvedValue({
+      items: [],
+      total: 0,
+      limit: 100,
+      offset: 0,
+    })
+    vi.mocked(settingsApi.getSystemStatus).mockRejectedValue(
+      new Error('Status unavailable'),
+    )
+
+    openRoute('/dashboard')
+    expect(await screen.findByText('No investigations yet.')).toBeInTheDocument()
+    expect(screen.getByText('Status Unknown')).toBeInTheDocument()
+    expect(screen.getAllByText('Unknown').length).toBeGreaterThanOrEqual(4)
   })
 
   it('renders full Investigation Report, Analyst observations, and filters Evidence Explorer', async () => {
